@@ -1,0 +1,11 @@
+node_modules/
+.next/
+.data/
+.checks/
+.env*
+!.env.example
+*.tsbuildinfo
+next-env.d.ts
+*.log
+DESIGN.md 
+prd.md
