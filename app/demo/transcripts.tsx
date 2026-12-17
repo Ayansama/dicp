@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft, ArrowRight, CheckCircle2, ChevronRight, FileAudio, Inbox, Pause, Play,
   RotateCcw, Search, SkipForward, Video, X,
@@ -9,11 +9,15 @@ import { Avatar } from "./ui";
 
 export interface Playback {
   meeting: MeetingId;
+  replay?: number;
   turn?: number;
   returnVersion?: number;
 }
 
 type Props = {
+  guide: ReactNode;
+  skip?: () => void;
+  paused: boolean;
   project: Project;
   playback?: Playback;
   play: (meeting: MeetingId) => void;
@@ -42,10 +46,12 @@ export function MeetingAction({ next, play, review, resolved }: {
 export function Transcripts(props: Props) {
   const { project, playback, play, review } = props;
   const count = project.proposal?.versions.length ?? 0;
-  if (playback) return <Player key={playback.meeting} {...props} playback={playback} />;
+  if (playback) return <Player key={playback.meeting + (playback.replay ?? 0)} {...props} playback={playback} />;
 
   return <section className="transcript-list">
-    <h1>Transcripts</h1>
+    <div className="guide-meta"><h1>Transcripts</h1>{props.guide}
+      {props.skip && <button className="skip" disabled={props.busy || props.stale} onClick={props.skip}>Skip to conflict</button>}
+    </div>
     <div className="meeting-list">
       {meetingIds.map((id, index) => (
         <div key={id} className="meeting-entry">
@@ -63,7 +69,7 @@ export function Transcripts(props: Props) {
   </section>;
 }
 
-function Player({ project, playback, play, back, review, complete, simulate, busy, stale }: Props & { playback: Playback }) {
+function Player({ project, playback, play, back, review, complete, simulate, busy, stale, guide, skip, paused }: Props & { playback: Playback }) {
   const resolved = !!project.proposal?.receipt;
   const { meeting, turn, returnVersion } = playback;
   const { turns, title, summary } = meetings[meeting];
@@ -87,7 +93,7 @@ function Player({ project, playback, play, back, review, complete, simulate, bus
   }
 
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || paused || busy || stale) return;
     const timer = window.setTimeout(() => reveal(visible + 1), 1900);
     return () => window.clearTimeout(timer);
   });
@@ -115,6 +121,9 @@ function Player({ project, playback, play, back, review, complete, simulate, bus
       <div>
         <h1>{title}</h1>
         <div className="meeting-meta"><span><FileAudio />Sample transcript</span>{meetingDate(meeting)} · 2 speakers</div>
+      </div>
+      <div className="guide-meta">{guide}
+        {skip && <button className="skip" disabled={busy || stale} onClick={skip}>Skip to conflict</button>}
       </div>
       {returnVersion !== undefined &&
         <button className="secondary" onClick={() => review(returnVersion)}>Back to review</button>}

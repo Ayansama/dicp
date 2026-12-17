@@ -12,6 +12,9 @@ import { Options, outcomes, ReceiptView, summary } from "./decisions";
 import { MeetingAction } from "./transcripts";
 
 interface Props {
+  guide: ReactNode;
+  replay: () => void;
+  skip?: () => void;
   project: Project;
   playground?: boolean;
   backToInput: () => void;
@@ -60,6 +63,7 @@ export function Review(props: Props) {
   const queue = (impact?: ReactNode) => <>
     <div className="queue-top">
       <h1><Clock3 />{receipt ? "No pending changes" : "1 pending proposal"}</h1>
+      {!open && props.guide}
       {next && <button className="secondary" onClick={() => play(next)}><Play />Play second meeting</button>}
     </div>
     <div className="queue">
@@ -123,7 +127,7 @@ function Field({ icon, label, before, children }: {
 }
 
 function ProposalDrawer({ project, proposal, index, select, showSource, play, inspect, close,
-  draft, choose, locked, warning, simulate, decide, companion }: Props & {
+  draft, choose, locked, warning, simulate, decide, companion, guide, replay, skip }: Props & {
   companion?: (impact: ReactNode) => ReactNode;
   proposal: Proposal;
   index: number;
@@ -158,7 +162,7 @@ function ProposalDrawer({ project, proposal, index, select, showSource, play, in
     companion={companion && <aside className="impact-pane" aria-label="Review and schedule">
       {companion(<section className="impact">{headline}{timeline}</section>)}
     </aside>}
-    heading={<div className="drawer-meeting"><Video />{meeting === "transcript" ? proposal.sample ?? "Custom transcript" : meetings[meeting].title}</div>}>
+    heading={<div className="drawer-meeting"><Video />{meeting === "transcript" ? proposal.sample ?? "Custom transcript" : meetings[meeting].title}{guide}</div>}>
     {!companion && headline}
     <div className="proposal-details" key={meeting + (receipt?.outcome ?? "") + proposal.edits?.length}>
       <h2>{base.title}</h2>
@@ -178,7 +182,13 @@ function ProposalDrawer({ project, proposal, index, select, showSource, play, in
           <ChevronRight />
         </button>
       </div>}
-      {receipt ? <ReceiptView receipt={receipt} project={project} rows={rows} /> :
+      {receipt ? <>
+        <ReceiptView receipt={receipt} project={project} rows={rows} />
+        {!proposal.transcript && <div className="receipt-links">
+          <button className="secondary" disabled={locked} onClick={replay}>Replay demo</button>
+          <a className="lab-link" href="/playground">Open playground</a>
+        </div>}
+      </> :
         reviewing ? <>
           {simulate && <button className="simulate" disabled={locked} onClick={simulate}>Simulate teammate update<ArrowRight /></button>}
           <Options {...{ project, proposal, rows, draft, choose, locked }} />
@@ -191,13 +201,14 @@ function ProposalDrawer({ project, proposal, index, select, showSource, play, in
             <Calendar />{shortDate(changes.due!.value)}
           </Field>
         </>}
+      {skip && !reviewing && <button className="skip" disabled={locked} onClick={skip}>Skip to conflict</button>}
       {receipt && proposal.edits?.map((edit, i) => <div className="board-edit" key={i}>
         <div><strong>{edit.actor}</strong> set the board date to {shortDate(edit.to)}.
           {edit.note && <q>{edit.note}</q>}</div>
         <time>{shortDate(edit.date)}</time>
       </div>)}
       {!companion && timeline}
-      <details className="sources" open>
+      <details className="sources" open={!!proposal.transcript || !reviewing}>
       <summary className="caption">{proposal.transcript ? "Transcript evidence" : "From the meeting" + (index > 0 ? "s" : "")}</summary>
       {evidence.map(([field, source]) => {
         if (!source) return null;

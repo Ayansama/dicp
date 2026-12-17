@@ -5,8 +5,12 @@ import assert from "node:assert/strict";
 const url = "http://127.0.0.1:3131/api/project";
 const checkout = project => project.tasks.find(task => task.id === "checkout");
 
-async function visitor() {
-  const response = await fetch(url);
+const openReview = { action: "openReview" };
+
+async function visitor(direct = false) {
+  const response = await fetch(url, direct ? {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(openReview),
+  } : {});
   const cookie = response.headers.get("set-cookie").split(";")[0];
   const initial = await response.json();
   const read = async () => (await fetch(url, { headers: { cookie } })).json();
@@ -19,11 +23,48 @@ async function visitor() {
     assert.equal(result.status, expected, body.error);
     return body;
   }
-  return { initial, read, send };
+  const home = async () => (await fetch(new URL("/", url), { headers: { cookie } })).text();
+  return { initial, read, send, home };
 }
 
 const confirm = (project, choices) => ({
   action: "resolve", revision: project.revision, proposalId: project.proposal.id, decision: "confirm", choices,
+});
+
+test("direct review starts once, resumes the saved decision and allows a fresh replay", async () => {
+  const { initial, read, send, home } = await visitor(true);
+  assert.equal(initial.proposal.versions.length, 2);
+  assert.equal(initial.proposal.edits.length, 1);
+  assert.equal(checkout(initial).due, "2026-11-25");
+  assert.equal(checkout(initial).assignee, "giacomo");
+  assert.deepEqual(await send(openReview), initial);
+  assert.match(await home(), /Resume guided demo/);
+  const receipt = await send(confirm(initial, {
+    assignee: "proposal", due: "board", priority: "proposal", addBlocker: "proposal",
+  }));
+  assert.deepEqual(await send(openReview), receipt);
+  assert.match(await home(), /View saved decision/);
+  const reset = await send({ action: "reset", revision: receipt.revision });
+  assert.match(await home(), /Start guided demo/);
+  const replay = await send(openReview);
+  assert.equal(replay.revision, reset.revision + 1);
+  assert.notEqual(replay.proposal.id, initial.proposal.id);
+  await send(confirm(initial, receipt.proposal.receipt.choices), 409);
+  assert.deepEqual(await read(), replay);
+});
+
+test("a shared review link preserves manual edits and partially played meetings", async () => {
+  const { initial, send, home } = await visitor();
+  assert.match(await home(), /Start guided demo/);
+  const saved = await send({ action: "save", revision: 0, task: { ...checkout(initial), due: "2026-11-24" } });
+  assert.deepEqual(await send(openReview), saved);
+  const first = await send({ action: "completeMeeting", meeting: "handover", revision: saved.revision });
+  assert.deepEqual(await send(openReview), first);
+  const second = await send({ action: "completeMeeting", meeting: "black-friday", revision: first.revision });
+  assert.deepEqual(await send(openReview), second);
+  assert.match(await home(), /Resume guided demo/);
+  const rejected = await send({ ...confirm(second, {}), decision: "reject" });
+  assert.deepEqual(await send(openReview), rejected);
 });
 
 test("meeting merge, Alex's edit and one atomic resolution per proposal", async () => {

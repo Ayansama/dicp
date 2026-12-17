@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { createProject, findProject, replaceProject } from "@/lib/database";
-import { priorities, statuses, usesDuration } from "@/lib/project";
+import { createProject, findProject, guidedCookie, hasProgress, replaceProject, visitorId } from "@/lib/database";
+import { priorities, statuses, usesDuration, type Project } from "@/lib/project";
 import { seed } from "@/lib/seed";
 import { meetingIds, recordMeeting } from "@/lib/meetings";
 import { fields, resolve, simulateEdit } from "@/lib/review";
@@ -11,10 +11,10 @@ import { scenarioIds } from "@/lib/scenarios";
 
 function session(request: NextRequest) {
   const playground = request.nextUrl.searchParams.get("mode") === "playground";
-  const cookie = playground ? "halden-playground" : "halden-visitor";
+  const cookie = playground ? "halden-playground" : guidedCookie;
   const prefix = playground ? "playground:" : "";
   const token = request.cookies.get(cookie)?.value;
-  const visitor = z.uuid().safeParse(token).success ? prefix + token : undefined;
+  const visitor = visitorId(token, prefix);
   return { playground, cookie, prefix, visitor };
 }
 const taskInput = z.object({
@@ -29,6 +29,7 @@ const taskInput = z.object({
   predecessors: z.array(z.string()).max(20),
 });
 const input = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("openReview") }),
   z.object({ action: z.literal("scenario"), revision: z.int().nonnegative(), scenario: z.enum(scenarioIds) }),
   z.object({ action: z.literal("extract"), revision: z.int().nonnegative(), transcript: z.string().trim().min(1).max(4000) }),
   z.object({ action: z.enum(["simulateEdit", "skipToConflict"]), revision: z.int().nonnegative() }),
@@ -46,11 +47,21 @@ function error(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
 
-export function GET(request: NextRequest) {
+function openProject(request: NextRequest, direct = false) {
   const { cookie, prefix, visitor } = session(request);
   const existing = findProject(visitor);
+  let project = existing ?? seed();
+  if (direct && !hasProgress(project)) {
+    const issue = advanceToConflict(project);
+    if (issue) return error(issue);
+    project.revision++;
+    // Never overwrite a save that raced with the shared link.
+    if (visitor && existing && !replaceProject(visitor, project)) {
+      project = findProject(visitor)!;
+    }
+  }
   const token = crypto.randomUUID();
-  const response = NextResponse.json(existing ?? createProject(prefix + token), {
+  const response = NextResponse.json(existing ? project : createProject(prefix + token, project), {
     headers: { "Cache-Control": "private, no-store" },
   });
   if (!existing) {
@@ -65,6 +76,17 @@ export function GET(request: NextRequest) {
   return response;
 }
 
+export function GET(request: NextRequest) {
+  return openProject(request);
+}
+
+function advanceToConflict(project: Project) {
+  for (const meeting of meetingIds.slice(project.proposal?.versions.length ?? 0)) {
+    project.proposal = recordMeeting(project, meeting);
+  }
+  return simulateEdit(project);
+}
+
 export async function POST(request: NextRequest) {
   if (!request.headers.get("content-type")?.startsWith("application/json")) {
     return error("Expected a JSON request.", 415);
@@ -73,6 +95,9 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return error("Check the submitted details and try again.");
   const command = parsed.data;
   const { playground, visitor } = session(request);
+  if (command.action === "openReview") {
+    return playground ? error("Invalid workspace action.") : openProject(request, true);
+  }
   if ((playground && ["completeMeeting", "skipToConflict", "simulateEdit"].includes(command.action)) ||
     (!playground && ["scenario", "extract"].includes(command.action))) return error("Invalid workspace action.");
   const project = findProject(visitor);
@@ -122,12 +147,7 @@ export async function POST(request: NextRequest) {
   }
   if (command.action === "simulateEdit" || command.action === "skipToConflict") {
     if (next.proposal?.edits?.some(edit => edit.actor === "Alex")) return NextResponse.json(next);
-    if (command.action === "skipToConflict") {
-      for (const meeting of meetingIds.slice(next.proposal?.versions.length ?? 0)) {
-        next.proposal = recordMeeting(next, meeting);
-      }
-    }
-    const issue = simulateEdit(next);
+    const issue = command.action === "skipToConflict" ? advanceToConflict(next) : simulateEdit(next);
     if (issue) return error(issue);
     next.revision++;
   }

@@ -17,12 +17,16 @@ import "./decisions.css";
 import "./playground.css";
 import { Playground, TranscriptHistory } from "./playground";
 import { scenarios, type Scenario } from "@/lib/scenarios";
+import { DemoGuide, StepButton } from "./guide";
+import "./guide.css";
 
-type Panel = "reset" | "filters" | "about" | "project" | "scenario";
+type Panel = "reset" | "filters" | "about" | "project" | "scenario" | "guide" | "replay";
 const tabs = { Overview: LayoutDashboard, Tasks: ListChecks, Transcripts: FileAudio, Review: Inbox, Team: Users };
 type Tab = keyof typeof tabs;
 
-export function Workspace({ playground = false, configured = false }: { playground?: boolean; configured?: boolean }) {
+export function Workspace({ playground = false, configured = false, directReview = false }: {
+  playground?: boolean; configured?: boolean; directReview?: boolean;
+}) {
   const endpoint = playground ? "/api/project?mode=playground" : "/api/project";
   const resetLabel = playground ? "Reset playground" : "Reset demo";
   const [transcript, setTranscript] = useState("");
@@ -60,7 +64,7 @@ export function Workspace({ playground = false, configured = false }: { playgrou
 
   function play(meeting: MeetingId) {
     navigate("Transcripts");
-    setPlayback({ meeting });
+    setPlayback({ meeting, replay: (playback?.replay ?? 0) + 1 });
   }
 
   function openReview(index: number) {
@@ -77,16 +81,22 @@ export function Workspace({ playground = false, configured = false }: { playgrou
   async function load() {
     setError("");
     try {
-      const response = await fetch(endpoint, { cache: "no-store" });
+      const direct = directReview && !project;
+      const response = await fetch(endpoint, direct ? {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "openReview" }),
+      } : { cache: "no-store" });
       if (!response.ok) throw new Error();
-      setProject(await response.json());
+      const saved: Project = await response.json();
+      setProject(saved);
       setDraft({});
       setChecking(false);
       setNotice("");
       setStale(false);
       setActive(undefined);
       setPanel(undefined);
-      navigate("Tasks");
+      if (direct && saved.proposal) openReview(saved.proposal.versions.length - 1);
+      else navigate("Tasks");
     } catch {
       setError("Couldn’t load the project. Check your connection and try again.");
     }
@@ -179,6 +189,7 @@ export function Workspace({ playground = false, configured = false }: { playgrou
         return;
       }
       if (change.action === "reset") {
+        if (directReview) window.history.replaceState(null, "", "/demo");
         setTranscript("");
         setIssue("");
         setDraft({});
@@ -238,6 +249,13 @@ export function Workspace({ playground = false, configured = false }: { playgrou
   const simulate = !playground && !nextMeeting && !simulated && !receipt ? () => send({ action: "simulateEdit" }) : undefined;
   const archived = project.history?.find(item => item.id === archiveId);
   const locked = busy || stale || checking;
+  const skip = playground || simulated || receipt ? undefined : () => send({ action: "skipToConflict" });
+  let step = played + 1;
+  if (simulated) step = tab === "Review" ? 5 : 4;
+  if (receipt) step = 6;
+  if (version === 0) step = 2;
+  if (playback) step = meetingIds.indexOf(playback.meeting) + 2;
+  const guide = !playground && <StepButton step={step} open={() => setPanel("guide")} />;
   const dates = finishDates(tasks);
   const shown = tasks.filter(task => {
     const assignee = members.find(person => person.id === task.assignee)!;
@@ -295,9 +313,11 @@ export function Workspace({ playground = false, configured = false }: { playgrou
         {tab === "Transcripts" && playground && <TranscriptHistory project={project} back={() => navigate("Tasks")}
           review={id => { openReview(0); setArchiveId(id); }} />}
         {tab === "Transcripts" && !playground && <Transcripts project={project} playback={playback}
+          guide={guide} skip={skip} paused={!!panel}
           play={play} back={() => setPlayback(undefined)} review={openReview}
           simulate={simulate} busy={busy} stale={stale || checking} complete={meeting => send({ action: "completeMeeting", meeting })} />}
         {tab === "Review" && <Review project={archived ? { ...project, proposal: archived } : project}
+          guide={guide} replay={() => setPanel("replay")} skip={skip}
           playground={playground} backToInput={() => navigate("Tasks")} version={version}
           select={index => archived && index === undefined ? navigate("Transcripts") : setVersion(index)}
           showSource={showSource} play={play}
@@ -313,13 +333,16 @@ export function Workspace({ playground = false, configured = false }: { playgrou
               if (!project.revision && !transcript) void send({ action: "scenario", scenario: id });
               else { setSample(id); setPanel("scenario"); }
             }} /> : <div className="board-guide">
-            <button className="milestone" onClick={() => navigate("Overview")}>
-              <span>Milestones&nbsp; 1</span><Flag />{milestone.name}<time>{shortDate(milestone.target)}</time><ChevronRight />
-            </button>
+            <div className="guide-meta">
+              {guide}
+              <button className="milestone" onClick={() => navigate("Overview")}>
+                <Flag />{milestone.name}<time>{shortDate(milestone.target)}</time><ChevronRight />
+              </button>
+            </div>
             <div className="story-actions">
               <a className="lab-link" href="/playground">Open playground</a>
-              {nextMeeting && <button className="skip" disabled={locked}
-                onClick={() => send({ action: "skipToConflict" })}>Skip to conflict</button>}
+              {skip && <button className="skip" disabled={locked} onClick={skip}>Skip to conflict</button>}
+              {receipt && <button className="skip" onClick={() => setPanel("replay")}>Replay demo</button>}
               {simulate ? <button className="primary" disabled={locked} onClick={simulate}>Simulate teammate update</button>
                 : <MeetingAction next={nextMeeting} play={play} resolved={!!receipt} review={() => openReview(played - 1)} />}
             </div>
@@ -415,18 +438,31 @@ export function Workspace({ playground = false, configured = false }: { playgrou
       <footer><button onClick={close}>Cancel</button>
         <button className="primary" disabled={locked} onClick={() => send({ action: "scenario", scenario: sample })}>Load sample</button></footer>
     </Dialog>}
-    {panel === "reset" && <Dialog title={resetLabel + "?"} close={close}>
-      <p>Restore the seven original tasks and clear meetings, proposals, receipts and your project edits.</p>
+    {panel === "guide" && <DemoGuide step={step} played={played} simulated={!!simulated} resolved={!!receipt}
+      close={close} locked={locked} replay={() => setPanel("replay")}
+      go={destination => {
+        close();
+        if (destination === 1) { navigate("Tasks"); clearFilters(); }
+        if (destination === 2 || destination === 3) play(meetingIds[destination - 2]);
+        if (destination === 4) {
+          if (simulate) simulate();
+          else { navigate("Tasks"); clearFilters(); }
+        }
+        if (destination === 5) { navigate("Review"); if (!receipt) setVersion(played - 1); }
+        if (destination === 6) openReview(played - 1);
+      }} />}
+    {(panel === "reset" || panel === "replay") && <Dialog title={panel === "replay" ? "Replay demo?" : resetLabel + "?"} close={close}>
+      <p>Restore the seven original tasks and clear meetings, proposals, receipts and your project edits. Your {playground ? "guided demo" : "playground"} stays separate.</p>
       {warning}
       <footer><button onClick={close}>Cancel</button>
-        <button className="primary" disabled={locked} onClick={() => send({ action: "reset" })}>{resetLabel}</button>
+        <button className="primary" disabled={locked} onClick={() => send({ action: "reset" })}>{panel === "replay" ? "Replay demo" : resetLabel}</button>
       </footer>
     </Dialog>}
     {panel === "project" && <Dialog title={project.name} close={close}>
       <p>{members.length} members · {tasks.length} tasks · Toronto</p>
       <p>{milestone.name} · {shortDate(milestone.target)}, 2026</p>
       <footer><button onClick={() => setPanel("reset")}><RotateCcw />{resetLabel}</button>
-        <button className="primary" onClick={() => { setTab("Overview"); close(); }}>View overview</button></footer>
+        <button className="primary" onClick={() => { navigate("Overview"); close(); }}>View overview</button></footer>
     </Dialog>}
     {panel === "about" && <Dialog title="Independent concept for Sumnote" close={close}>
       <p>Explore a sample project for the November 2026 Black Friday launch. Open a card to edit its details or drag it between columns to change its status.</p>

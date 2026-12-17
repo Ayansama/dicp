@@ -24,6 +24,8 @@ test("mode cookies are isolated even if a client copies a token into the other c
   assert.deepEqual(await spoof.json(), guided.initial);
   await guided.send({ action: "scenario", scenario: "owner", revision: 1 }, 400);
   const playground = await session();
+  await playground.send({ action: "openReview" }, 400);
+  assert.deepEqual(await playground.read(), playground.initial);
   await playground.send({ action: "skipToConflict", revision: 0 }, 400);
   await playground.send({ action: "scenario", scenario: "duplicate", revision: 0 });
   assert.equal((await playground.read()).proposal.status, "already-applied");
