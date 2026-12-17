@@ -1,9 +1,16 @@
 import type { MeetingId, Proposal } from "./meetings";
+import type { Choices } from "./review";
+import { schedule } from "./schedule";
+import type { Scenario } from "./scenarios";
 
 export const statuses = ["To do", "In progress", "Done"] as const;
 export const priorities = ["Low", "Medium", "High"] as const;
 export type Status = (typeof statuses)[number];
 export type Priority = (typeof priorities)[number];
+
+export function usesDuration(id: string, predecessors?: string[]) {
+  return ["mobile", "desktop", "deployment"].includes(id) && predecessors?.length !== 0;
+}
 
 export interface Member {
   id: string;
@@ -31,11 +38,16 @@ export interface Project {
   members: Member[];
   tasks: Task[];
   proposal?: Proposal;
+  history?: Proposal[];
 }
 
 export type Change =
+  | { action: "extract"; transcript: string }
+  | { action: "scenario"; scenario: Scenario }
   | { action: "save"; task: Task }
   | { action: "completeMeeting"; meeting: MeetingId }
+  | { action: "simulateEdit" | "skipToConflict" }
+  | { action: "resolve"; proposalId: string; decision: "confirm" | "reject"; choices: Choices }
   | { action: "reset" };
 
 export function shortDate(date: string) {
@@ -46,28 +58,6 @@ export function shortDate(date: string) {
   });
 }
 
-function addWorkdays(date: string, days: number) {
-  const result = new Date(date + "T00:00:00Z");
-  while (days > 0) {
-    result.setUTCDate(result.getUTCDate() + 1);
-    if (![0, 6].includes(result.getUTCDay())) days--;
-  }
-  return result.toISOString().slice(0, 10);
-}
-
-// Phase 1 dependencies are finish-to-start. Parallel work waits for the latest predecessor.
 export function finishDates(tasks: Task[]) {
-  const byId = new Map(tasks.map(task => [task.id, task]));
-  const dates = new Map<string, string>();
-  function finish(id: string): string {
-    const known = dates.get(id);
-    if (known) return known;
-    const task = byId.get(id)!;
-    const latest = task.predecessors.map(finish).sort().at(-1);
-    const date = latest && task.duration ? addWorkdays(latest, task.duration) : task.due!;
-    dates.set(id, date);
-    return date;
-  }
-  tasks.forEach(task => finish(task.id));
-  return dates;
+  return new Map(Array.from(schedule(tasks), ([id, row]) => [id, row.finish]));
 }

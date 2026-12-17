@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import { seed } from "./seed";
 import type { Project } from "./project";
 
@@ -28,7 +29,13 @@ function database() {
 export function findProject(visitor: string | undefined): Project | undefined {
   if (!visitor) return;
   const row = database().prepare("SELECT snapshot FROM projects WHERE visitor = ?").get(visitor);
-  if (row) return JSON.parse(row.snapshot as string);
+  if (!row) return;
+  const project: Project = JSON.parse(row.snapshot as string);
+  // Phase 2 allowed one proposal per visitor and did not assign an ID.
+  if (project.proposal && !project.proposal.id) {
+    project.proposal.id = createHash("sha256").update(visitor).digest("hex");
+  }
+  return project;
 }
 
 export function createProject(visitor: string) {

@@ -1,71 +1,109 @@
-import { useRef, type ReactNode } from "react";
+import { useRef, useSyncExternalStore, type ReactNode } from "react";
 import {
-  ArrowRight, Ban, Calendar, ChevronLeft, ChevronRight, Clock3,
-  ExternalLink, Flag, History, Inbox, Play, Signal, UserRound, Video,
+  ArrowRight, Calendar, Check, ChevronLeft, ChevronRight, Clock3,
+  ExternalLink, Flag, History, Inbox, Play, UserRound, Video,
 } from "lucide-react";
 import { meetingDate, meetingIds, meetings, type MeetingId, type Proposal, type Source } from "@/lib/meetings";
 import { shortDate, type Project, type Task } from "@/lib/project";
-import { Avatar, Dialog, PriorityIcon, StateIcon } from "./ui";
+import { Avatar, Dialog, StateIcon } from "./ui";
+import { compare, preview, selected, type Choices } from "@/lib/review";
+import { ForecastSummary, Timeline } from "./timeline";
+import { Options, outcomes, ReceiptView, summary } from "./decisions";
 import { MeetingAction } from "./transcripts";
 
 interface Props {
   project: Project;
+  playground?: boolean;
+  backToInput: () => void;
   version?: number;
   select: (index?: number) => void;
   showSource: (source: Source) => void;
   play: (meeting: MeetingId) => void;
   inspect: (task: Task) => void;
+  draft: Choices;
+  choose: (choices: Choices) => void;
+  locked: boolean;
+  warning: ReactNode;
+  simulate?: () => void;
+  decide: (decision: "confirm" | "reject", choices: Choices) => void;
+}
+
+const desktop = () => window.matchMedia("(min-width: 900px)");
+function subscribe(resize: () => void) {
+  const query = desktop();
+  query.addEventListener("change", resize);
+  return () => query.removeEventListener("change", resize);
 }
 
 export function Review(props: Props) {
   const { project, version, select, play } = props;
   const { proposal } = project;
   const row = useRef<HTMLButtonElement>(null);
+  const wide = useSyncExternalStore(subscribe, () => desktop().matches, () => false);
 
   if (!proposal) return <section className="empty">
     <Inbox />
     <h2>No pending changes</h2>
-    <MeetingAction next="handover" play={play} review={() => select(0)} />
+    {props.playground ? <button onClick={props.backToInput}>Open playground</button> :
+      <MeetingAction next="handover" play={play} review={() => select(0)} />}
   </section>;
 
-  const { versions, base } = proposal;
+  const { versions, base, receipt } = proposal;
+  const task = receipt?.after ?? project.tasks.find(item => item.id === proposal.taskId)!;
+  const conflicts = compare(proposal, task).filter(row => row.state === "conflict").length;
   const latest = versions.at(-1)!;
-  const owner = project.members.find(member => member.id === latest.changes.assignee.value)!;
-  const next = meetingIds[versions.length];
+  const owner = project.members.find(member => member.id === (receipt?.after.assignee ?? latest.changes.assignee?.value ?? task.assignee))!;
+  const due = receipt?.after.due ?? latest.changes.due?.value ?? task.due;
+  const next = proposal.transcript ? undefined : meetingIds[versions.length];
   const open = version !== undefined;
-  return <section className={"review-pane" + (open ? " reviewing" : "")}>
+  const split = wide && !next && version === versions.length - 1;
+  const queue = (impact?: ReactNode) => <>
     <div className="queue-top">
-      <h1><Clock3 />1 pending proposal</h1>
+      <h1><Clock3 />{receipt ? "No pending changes" : "1 pending proposal"}</h1>
       {next && <button className="secondary" onClick={() => play(next)}><Play />Play second meeting</button>}
     </div>
     <div className="queue">
       <div className="group-title">
-        <Video /><h2>{meetings[latest.meeting].title}</h2>
-        <time>{meetingDate(latest.meeting)}</time>
+        <Video /><h2>{latest.meeting === "transcript" ? proposal.sample ?? "Custom transcript" : meetings[latest.meeting].title}</h2>
+        <time>{latest.meeting === "transcript" ? proposal.sample ? "Sample scenario" : "Gemini" : meetingDate(latest.meeting)}</time>
       </div>
-      <button ref={row} className="proposal-row" aria-expanded={open} onClick={() => select(versions.length - 1)}>
-        <StateIcon status={base.status} />
+      <button ref={row} className="proposal-row" aria-expanded={open} onClick={() => select(split ? undefined : versions.length - 1)}>
+        <StateIcon status={task.status} />
         <span>
           <strong>{base.title}</strong>
-          <span className="proposal-summary">{owner.name} · Due {shortDate(latest.changes.due.value)}
-            {latest.changes.priority && " · High priority"}
+          <span className="proposal-summary">{owner.name}{due && " · Due " + shortDate(due)}
+            {receipt ? " · " + outcomes[receipt.outcome] : latest.changes.priority && " · " + latest.changes.priority.value + " priority"}
           </span>
         </span>
-        <span className="version-count">{versions.length} {versions.length === 1 ? "update" : "updates"}</span>
+        <span className="version-count">{receipt ? "View receipt" : <>
+          {conflicts > 0 && <strong>{conflicts} {conflicts === 1 ? "conflict" : "conflicts"}</strong>}
+          {versions.length} {versions.length === 1 ? "update" : "updates"}
+        </>}</span>
         <Avatar member={owner} /><ChevronRight />
       </button>
     </div>
+    {impact}
     {versions.length > 1 && <div className="history">
       <h3 className="caption"><History />Meeting history</h3>
-      {versions.map(({ meeting, changes }, i) => <button key={meeting} onClick={() => select(i)}>
+      {versions.map(({ meeting, changes }, i) => meeting !== "transcript" && <button key={meeting} onClick={() => select(i)}>
         <Video /><span>{meetings[meeting].title}</span>
         <time>{meetingDate(meeting)}</time>
-        <span>Due {shortDate(changes.due.value)}</span>
+        <span>Due {shortDate(changes.due!.value)}</span>
         <ChevronRight />
       </button>)}
     </div>}
-    {open && <ProposalDrawer {...props} proposal={proposal} index={version}
+    {proposal.edits?.map((edit, i) => <div className="board-edit" key={i}>
+      <Avatar member={project.members.find(member => member.name === edit.actor) ?? { id: "you", name: "Demo reviewer", color: "blue" }} />
+      <div><strong>{edit.actor}</strong> changed the due date from {shortDate(edit.from)} to {shortDate(edit.to)}.
+        {edit.note && <q>{edit.note}</q>}</div>
+      <time>{shortDate(edit.date)}</time>
+    </div>)}
+  </>;
+  return <section className={"review-pane" + (open ? " reviewing" : "")}>
+    {!split && queue()}
+    {open && <ProposalDrawer {...props} proposal={proposal} index={version} companion={split ? queue : undefined}
       close={() => {
+        if (props.locked && !props.warning) return;
         select(undefined);
         requestAnimationFrame(() => row.current?.focus());
       }} />}
@@ -84,7 +122,9 @@ function Field({ icon, label, before, children }: {
   </div>;
 }
 
-function ProposalDrawer({ project, proposal, index, select, showSource, play, inspect, close }: Props & {
+function ProposalDrawer({ project, proposal, index, select, showSource, play, inspect, close,
+  draft, choose, locked, warning, simulate, decide, companion }: Props & {
+  companion?: (impact: ReactNode) => ReactNode;
   proposal: Proposal;
   index: number;
   close: () => void;
@@ -92,10 +132,21 @@ function ProposalDrawer({ project, proposal, index, select, showSource, play, in
   const { base, versions } = proposal;
   const { meeting, changes } = versions[index];
   const person = (id: string) => project.members.find(member => member.id === id)!;
-  const owner = person(changes.assignee.value);
+  const owner = person(changes.assignee?.value ?? base.assignee);
   const current = project.tasks.find(task => task.id === proposal.taskId)!;
-  const blocker = project.tasks.find(task => task.id === changes.addBlocker?.value);
-  const next = meetingIds[versions.length];
+  const next = proposal.transcript ? undefined : meetingIds[versions.length];
+  const latest = !next && index === versions.length - 1;
+  const receipt = latest ? proposal.receipt : undefined;
+  const reviewing = latest && !receipt;
+  const rows = compare(proposal, receipt?.before ?? current);
+  const conflicts = rows.filter(row => row.state === "conflict");
+  const incomplete = conflicts.some(row => !draft[row.field]);
+  const draftPlan = reviewing ? preview(project, current, rows, draft) : undefined;
+  const plan = receipt?.forecast ?? draftPlan?.plan;
+  const mode = receipt ? "At decision time" : draftPlan?.current ? "Current board" : "Proposed schedule";
+  const headline = plan ? <ForecastSummary plan={plan} mode={mode} /> :
+    latest && <p className="warning" role="status">{draftPlan?.error ?? "This earlier receipt has no saved forecast."}</p>;
+  const timeline = plan && <Timeline plan={plan} expand={!!proposal.transcript} />;
   const evidence: [string, Source | undefined][] = [
     ["Assignee", changes.assignee],
     ["Due date", changes.due],
@@ -104,53 +155,84 @@ function ProposalDrawer({ project, proposal, index, select, showSource, play, in
   ];
 
   return <Dialog drawer title={"Review " + base.title} close={close}
-    heading={<div className="drawer-meeting"><Video />{meetings[meeting].title}</div>}>
-    <div className="proposal-details" key={meeting}>
+    companion={companion && <aside className="impact-pane" aria-label="Review and schedule">
+      {companion(<section className="impact">{headline}{timeline}</section>)}
+    </aside>}
+    heading={<div className="drawer-meeting"><Video />{meeting === "transcript" ? proposal.sample ?? "Custom transcript" : meetings[meeting].title}</div>}>
+    {!companion && headline}
+    <div className="proposal-details" key={meeting + (receipt?.outcome ?? "") + proposal.edits?.length}>
       <h2>{base.title}</h2>
-      <div className="proposal-meta"><span><Clock3 />Pending review</span><span>Toronto time</span></div>
+      {!receipt && <div className="proposal-meta"><span><Clock3 />{!latest && !next ? "Earlier proposal" : "Pending review"}</span>
+        {reviewing && conflicts.length > 0 && <span>{conflicts.length} {conflicts.length === 1 ? "conflict" : "conflicts"}</span>}
+      </div>}
+      {meeting === "transcript" ? <div className="source-note">{proposal.sample ? "Sample scenario · Scripted" : "Extracted with Gemini"}</div> :
       <div className="version-strip">
-        <button className="icon" disabled={index === 0} aria-label="Previous update" onClick={() => select(index - 1)}>
+        <button className="icon" disabled={locked || index === 0} aria-label="Previous update" onClick={() => select(index - 1)}>
           <ChevronLeft />
         </button>
         <div aria-live="polite">
           <strong>Update {index + 1} of {versions.length}</strong>
           <span>{meetings[meeting].title} · {meetingDate(meeting)}</span>
         </div>
-        <button className="icon" disabled={index === versions.length - 1} aria-label="Next update" onClick={() => select(index + 1)}>
+        <button className="icon" disabled={locked || index === versions.length - 1} aria-label="Next update" onClick={() => select(index + 1)}>
           <ChevronRight />
         </button>
-      </div>
-      <h3 className="caption">What changes</h3>
-      <Field icon={<UserRound />} label="Assignee" before={person(base.assignee).name}>
-        <Avatar member={owner} />{owner.name}
-      </Field>
-      <Field icon={<Flag />} label="Due date" before={shortDate(base.due!)}>
-        <Calendar />{shortDate(changes.due.value)}
-      </Field>
-      {changes.priority && <Field icon={<Signal />} label="Priority" before={base.priority}>
-        <PriorityIcon priority={changes.priority.value} />{changes.priority.value}
-      </Field>}
-      {blocker && <>
-        <h3 className="caption">Blocked by</h3>
-        <div className="blocker"><Ban />{blocker.title}</div>
-      </>}
-      <h3 className="caption">From the meeting{index > 0 ? "s" : ""}</h3>
+      </div>}
+      {receipt ? <ReceiptView receipt={receipt} project={project} rows={rows} /> :
+        reviewing ? <>
+          {simulate && <button className="simulate" disabled={locked} onClick={simulate}>Simulate teammate update<ArrowRight /></button>}
+          <Options {...{ project, proposal, rows, draft, choose, locked }} />
+        </> : <>
+          <h3 className="caption">What changes</h3>
+          <Field icon={<UserRound />} label="Assignee" before={person(base.assignee).name}>
+            <Avatar member={owner} />{owner.name}
+          </Field>
+          <Field icon={<Flag />} label="Due date" before={shortDate(base.due!)}>
+            <Calendar />{shortDate(changes.due!.value)}
+          </Field>
+        </>}
+      {receipt && proposal.edits?.map((edit, i) => <div className="board-edit" key={i}>
+        <div><strong>{edit.actor}</strong> set the board date to {shortDate(edit.to)}.
+          {edit.note && <q>{edit.note}</q>}</div>
+        <time>{shortDate(edit.date)}</time>
+      </div>)}
+      {!companion && timeline}
+      <details className="sources" open>
+      <summary className="caption">{proposal.transcript ? "Transcript evidence" : "From the meeting" + (index > 0 ? "s" : "")}</summary>
       {evidence.map(([field, source]) => {
         if (!source) return null;
+        if (source.meeting === "transcript") return <div className="evidence" key={field}>
+          <span>{field}</span><q>{source.quote}</q>
+        </div>;
         const line = meetings[source.meeting].turns[source.turn];
         const speaker = person(line.speaker);
-        return <button key={field} className="evidence" onClick={() => showSource(source)}
+        return <button key={field} className="evidence" disabled={locked} onClick={() => showSource(source)}
           aria-label={"Open " + field.toLowerCase() + " in transcript"}>
           <span>{field}<ExternalLink /></span>
           <q>{line.text}</q>
           <span><Avatar member={speaker} />{speaker.name} · {meetingDate(source.meeting)} · {line.time}</span>
         </button>;
       })}
+      {proposal.transcript && <details className="full-text"><summary>Full transcript</summary><p>{proposal.transcript}</p></details>}
+      </details>
+      {reviewing && <button className="back-review" onClick={close}>Back to review</button>}
     </div>
-    <footer>
-      <button onClick={() => inspect(current)}>View saved task</button>
+    {warning}
+    {reviewing ? <>
+      <div className="write-summary" aria-live="polite">
+        {incomplete && <strong>Choose {conflicts.length === 1 && conflicts[0].field === "due" ? "a due date" : "each conflicting value"} to confirm. </strong>}
+        {summary(project, rows, draft)}
+      </div>
+      <footer>
+        <button className="inspect" disabled={locked} onClick={() => inspect(current)}>View saved task</button>
+        <button disabled={locked} onClick={() => decide("reject", {})}>Reject</button>
+        <button className="primary" disabled={locked || incomplete || !plan} onClick={() => decide("confirm",
+          Object.fromEntries(rows.map(row => [row.field, selected(row, draft)])))}><Check />Confirm</button>
+      </footer>
+    </> : <footer>
+      <button className={receipt ? "primary" : ""} onClick={() => inspect(current)}>View saved task</button>
       {next ? <button className="primary" onClick={() => play(next)}>Play second meeting<ArrowRight /></button>
-        : <button className="primary" onClick={close}>Back to review</button>}
-    </footer>
+        : <button className={receipt ? "" : "primary"} onClick={close}>Back to review</button>}
+    </footer>}
   </Dialog>;
 }

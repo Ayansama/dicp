@@ -21,9 +21,10 @@ export function PriorityIcon({ priority }: { priority: Priority }) {
   </span>;
 }
 
-export function Dialog({ title, close, children, drawer = false, heading }: {
+export function Dialog({ title, close, children, drawer = false, heading, companion }: {
   title: string;
   heading?: ReactNode;
+  companion?: ReactNode;
   close: () => void;
   children: ReactNode;
   drawer?: boolean;
@@ -37,7 +38,7 @@ export function Dialog({ title, close, children, drawer = false, heading }: {
     }
     return () => dialog.close();
   }, []);
-  return <dialog ref={ref} aria-label={title} className={drawer ? "drawer" : "popup"}
+  return <dialog ref={ref} aria-label={title} className={companion ? "drawer with-preview" : drawer ? "drawer" : "popup"}
     onCancel={event => { event.preventDefault(); close(); }}
     onClick={event => { if (event.target === ref.current) close(); }}>
     <div className="dialog-body">
@@ -47,5 +48,6 @@ export function Dialog({ title, close, children, drawer = false, heading }: {
       </header>
       {children}
     </div>
+    {companion}
   </dialog>;
 }

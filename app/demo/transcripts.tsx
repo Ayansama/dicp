@@ -20,11 +20,13 @@ type Props = {
   back: () => void;
   review: (index: number) => void;
   complete: (meeting: MeetingId) => void;
+  simulate?: () => void;
   busy: boolean;
   stale: boolean;
 };
 
-export function MeetingAction({ next, play, review }: {
+export function MeetingAction({ next, play, review, resolved }: {
+  resolved?: boolean;
   next?: MeetingId;
   play: Props["play"];
   review: () => void;
@@ -33,7 +35,7 @@ export function MeetingAction({ next, play, review }: {
     {next && <span>{meetings[next].title} · {meetingDate(next)}</span>}
     {next ? <button className="primary" onClick={() => play(next)}>
       <Play fill="currentColor" />{meetingLabel(next)}
-    </button> : <button className="primary" onClick={review}><Inbox />Review changes</button>}
+    </button> : <button className="primary" onClick={review}><Inbox />{resolved ? "View receipt" : "Review changes"}</button>}
   </div>;
 }
 
@@ -61,7 +63,8 @@ export function Transcripts(props: Props) {
   </section>;
 }
 
-function Player({ project, playback, play, back, review, complete, busy, stale }: Props & { playback: Playback }) {
+function Player({ project, playback, play, back, review, complete, simulate, busy, stale }: Props & { playback: Playback }) {
+  const resolved = !!project.proposal?.receipt;
   const { meeting, turn, returnVersion } = playback;
   const { turns, title, summary } = meetings[meeting];
   const index = meetingIds.indexOf(meeting);
@@ -163,11 +166,14 @@ function Player({ project, playback, play, back, review, complete, busy, stale }
         <button className="secondary" disabled={busy || stale} onClick={() => complete(meeting)}>
           {busy ? "Saving…" : "Retry"}
         </button> : <>
-        <span className="saved-label"><CheckCircle2 />Proposal in review</span>
+        <span className="saved-label"><CheckCircle2 />{resolved ? "Review complete" : "Proposal in review"}</span>
         {next && <button className="secondary" onClick={() => review(index)}>View proposal</button>}
-        <button className="primary" onClick={() => next ? play(next) : review(index)}>
-          {next ? meetingLabel(next) : "Review changes"}<ArrowRight />
-        </button>
+        {!next && simulate ? <>
+          <button className="secondary" onClick={() => review(index)}>Review changes</button>
+          <button className="primary" disabled={busy || stale} onClick={simulate}>Simulate teammate update</button>
+        </> : <button className="primary" onClick={() => next ? play(next) : review(index)}>
+          {next ? meetingLabel(next) : resolved ? "View receipt" : "Review changes"}<ArrowRight />
+        </button>}
       </>}
     </div>
   </section>;

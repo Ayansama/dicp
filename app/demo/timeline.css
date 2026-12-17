@@ -1,0 +1,179 @@
+/* Keep the chart inside the native dialog so its rows accept pointer and keyboard focus. */
+.review-pane .drawer.with-preview {
+  --panel: 500px;
+  width: 100%;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  overflow: hidden;
+  animation: none;
+}
+.with-preview > .dialog-body {
+  width: var(--panel);
+  margin-left: auto;
+  border-left: 1px solid var(--line);
+  background: white;
+  box-shadow: -5px 0 24px #0001;
+}
+.impact-pane {
+  position: absolute;
+  inset: 40px calc(var(--panel) + 8px) 0 54px;
+  padding: 16px 26px 28px 34px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  container-type: inline-size;
+}
+.impact-pane > * { max-width: 900px; }
+.impact {
+  margin-top: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: white;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+}
+.sources summary { display: list-item; cursor: pointer; }
+.sources summary::marker { color: #777780; }
+.forecast { padding: 15px 18px; }
+.forecast-mode, .forecast-mode span, .forecast-result, .forecast-result span, .track-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.forecast-mode {
+  justify-content: space-between;
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.forecast-mode svg, .forecast-result svg, .track-info svg { width: 14px; height: 14px; }
+.forecast-mode span:last-child { color: #51499d; }
+.forecast-result { margin-top: 8px; font-size: 18px; font-weight: 600; gap: 10px; flex-wrap: wrap; }
+.forecast-result span {
+  font-size: 12px;
+  font-weight: 550;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: #e7f8f0;
+  color: #13664e;
+}
+.forecast-result .behind, .forecast p { background: #fff4e5; color: #85451c; }
+.forecast p { font-size: 12px; margin-top: 8px; padding: 6px 8px; border-radius: 6px; }
+.calendar-scroll { overflow-x: auto; scrollbar-width: thin; }
+.calendar { --key: 122px; min-width: 370px; border-block: 1px solid var(--line); }
+.axis, .plot { display: grid; grid-template-columns: repeat(11, minmax(0,1fr)); }
+.axis { grid-template-columns: var(--key) repeat(11, minmax(0,1fr)); background: #fafafa; }
+.axis span {
+  line-height: 30px;
+  text-align: center;
+  color: var(--muted);
+  position: relative;
+  font-size: 11px;
+  font-weight: 500;
+}
+.axis span:first-child { text-align: left; padding-left: 16px; }
+.axis span:not(:first-child) { display: grid; place-content: center; line-height: 14px; }
+.calendar .weekend { background: #f5f5f7; }
+.axis .target { color: #443eab; font-weight: 650; background: #eeedff; }
+.axis .target i {
+  position: absolute;
+  right: -4px;
+  bottom: -3px;
+  height: 8px;
+  width: 8px;
+  background: var(--primary);
+  transform: rotate(45deg);
+  z-index: 1;
+}
+.tracks { position: relative; }
+.plot { position: absolute; inset: 0 0 0 var(--key); pointer-events: none; }
+.plot > div { border-left: 1px solid #eeeef1; }
+.plot .target { border-right: 1.5px solid var(--primary); }
+.wires {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: #9798aa;
+  stroke-linejoin: round;
+  stroke-width: 1.35px;
+}
+.wires path { transition: d 200ms ease; }
+.track {
+  display: grid;
+  position: relative;
+  width: 100%;
+  grid-template-columns: var(--key) 1fr;
+  height: 36px;
+  text-align: left;
+  border-radius: 0;
+  border-top: 1px solid #ededf080;
+  gap: 0;
+}
+.track[data-active=true], .track:hover:enabled { background: #5c5cec0a; }
+.track:focus-visible { outline-offset: -2px; }
+.track-label { padding-left: 16px; display: grid; font-size: 12px; line-height: 15px; }
+.track-label strong { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track-label time { font-size: 11px; color: var(--muted); }
+.interval { position: relative; height: 18px; }
+.point, .bar { position: absolute; transition: left 200ms ease, width 200ms ease; }
+.point {
+  width: 13px;
+  height: 13px;
+  top: 50%;
+  border: 1px solid #4847cb;
+  background: var(--primary);
+  border-radius: 3px;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.track[data-task=stripe] .point { background: #fff; border: 2px solid #77788a; border-radius: 50%; }
+.bar { height: 18px; border-radius: 5px; text-align: center; background: #55b685; color: #082f20; }
+.bar b { font-weight: 600; font-size: 10px; line-height: 18px; vertical-align: top; }
+.track[data-task=deployment] .bar { background: #eaa642; color: #492703; }
+.off-axis { font-size: 11px; color: var(--link); margin: 0 8px; }
+.off-axis.after { float: right; }
+.track-info {
+  min-height: 59px;
+  padding: 10px 16px;
+  font-size: 12px;
+  color: var(--muted);
+  gap: 9px;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+.track-info svg { margin-top: 2px; }
+.track-info strong { font-weight: 550; color: var(--ink); }
+
+@media (min-width: 900px) and (max-width: 1199px) {
+  .review-pane .drawer.with-preview { --panel: 420px; }
+  .workspace:has(.with-preview) .rail { display: none; }
+  .impact-pane { left: 0; padding-inline: 18px 10px; }
+}
+@container (max-width: 545px) {
+  .calendar { --key: 94px; }
+  .track-label, .axis span:first-child { padding-left: 8px; }
+  .forecast { padding: 12px; }
+  .forecast-mode { font-size: 11px; }
+  .forecast-result { font-size: 16px; gap: 6px; }
+  .proposal-row { padding-inline: 6px; gap: 6px; }
+}
+@media (max-width: 899px) {
+  .review-pane .drawer { width: 100%; }
+  .review-pane .dialog-body > .forecast { padding: 8px 16px; border-block: 1px solid var(--line); background: #fafafa; }
+  .forecast-mode { font-size: 11px; }
+  .forecast-mode svg { display: none; }
+  .forecast-result { font-size: 15px; gap: 6px; margin-top: 4px; }
+  .forecast-result span { font-size: 11px; padding: 2px 5px; }
+  .proposal-details .timeline { margin: 16px -16px 0; border-bottom: 1px solid var(--line); }
+  .calendar { --key: 91px; }
+  .track-label, .axis span:first-child { padding-left: 8px; }
+  .track { height: 44px; }
+  .track-info { padding: 10px 12px; }
+  .sources summary { min-height: 44px; line-height: 44px; }
+  .proposal-details:has(.timeline) .proposal-meta { margin-bottom: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .point, .bar, .wires path { transition: none; }
+}

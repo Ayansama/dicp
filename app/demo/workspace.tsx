@@ -11,19 +11,33 @@ import { TaskDrawer } from "./task-drawer";
 import { MeetingAction, Transcripts, type Playback } from "./transcripts";
 import { Review } from "./review";
 import { meetingIds, type MeetingId, type Source } from "@/lib/meetings";
+import { refreshReview, type Choices } from "@/lib/review";
 import "./meetings.css";
+import "./decisions.css";
+import "./playground.css";
+import { Playground, TranscriptHistory } from "./playground";
+import { scenarios, type Scenario } from "@/lib/scenarios";
 
-type Panel = "reset" | "filters" | "about" | "project";
+type Panel = "reset" | "filters" | "about" | "project" | "scenario";
 const tabs = { Overview: LayoutDashboard, Tasks: ListChecks, Transcripts: FileAudio, Review: Inbox, Team: Users };
 type Tab = keyof typeof tabs;
 
-export function Workspace() {
+export function Workspace({ playground = false, configured = false }: { playground?: boolean; configured?: boolean }) {
+  const endpoint = playground ? "/api/project?mode=playground" : "/api/project";
+  const resetLabel = playground ? "Reset playground" : "Reset demo";
+  const [transcript, setTranscript] = useState("");
+  const [issue, setIssue] = useState("");
+  const [sample, setSample] = useState<Scenario>("example");
+  const [archiveId, setArchiveId] = useState<string>();
   const [project, setProject] = useState<Project>();
   const [active, setActive] = useState<Task>();
   const [panel, setPanel] = useState<Panel>();
   const [tab, setTab] = useState<Tab>("Tasks");
   const [playback, setPlayback] = useState<Playback>();
   const [version, setVersion] = useState<number>();
+  const [draft, setDraft] = useState<Choices>({});
+  const [notice, setNotice] = useState("");
+  const [checking, setChecking] = useState(false);
   const [list, setList] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [filters, setFilters] = useState({ owner: "", priority: "" });
@@ -37,6 +51,7 @@ export function Workspace() {
   const pending = useRef(false);
 
   function navigate(destination: Tab) {
+    setArchiveId(undefined);
     setTab(destination);
     setPlayback(undefined);
     setVersion(undefined);
@@ -54,6 +69,7 @@ export function Workspace() {
   }
 
   function showSource(source: Source) {
+    if (source.meeting === "transcript") return;
     navigate("Transcripts");
     setPlayback({ meeting: source.meeting, turn: source.turn, returnVersion: version });
   }
@@ -61,9 +77,12 @@ export function Workspace() {
   async function load() {
     setError("");
     try {
-      const response = await fetch("/api/project", { cache: "no-store" });
+      const response = await fetch(endpoint, { cache: "no-store" });
       if (!response.ok) throw new Error();
       setProject(await response.json());
+      setDraft({});
+      setChecking(false);
+      setNotice("");
       setStale(false);
       setActive(undefined);
       setPanel(undefined);
@@ -81,7 +100,7 @@ export function Workspace() {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (panel || active || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (panel || active || event.target instanceof HTMLTextAreaElement || event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.key === "/" && document.activeElement !== search.current && search.current) {
         event.preventDefault();
         search.current.focus();
@@ -103,29 +122,89 @@ export function Workspace() {
     setPanel(undefined);
   }
 
+  function reconcile(previous: Project, latest: Project) {
+    setProject(latest);
+    setChecking(false);
+    if (!latest.proposal || previous.proposal?.id !== latest.proposal.id) {
+      navigate("Tasks");
+      clearFilters();
+      setDraft({});
+      setError("The demo was reset in another tab. Your previous review has closed.");
+    } else if (latest.proposal.receipt) {
+      setNotice("Showing the saved decision for this proposal.");
+    } else if (latest.revision !== previous.revision) {
+      const refreshed = refreshReview(previous, latest, draft);
+      setDraft(refreshed.choices);
+      setNotice(refreshed.message);
+    } else {
+      setNotice("No decision was saved. Your choices are ready to retry.");
+    }
+  }
+
+  async function checkReceipt(previous: Project) {
+    setChecking(true);
+    try {
+      const response = await fetch(endpoint, { cache: "no-store" });
+      if (!response.ok) throw new Error();
+      reconcile(previous, await response.json());
+    } catch {
+      setNotice("Connection interrupted. Check for a saved receipt before retrying.");
+    }
+  }
+
   async function send(change: Change) {
-    if (!project || pending.current || stale) return;
+    if (!project || pending.current || stale || checking) return;
     pending.current = true;
     setBusy(true);
     setError("");
+    setNotice("");
     try {
-      const response = await fetch("/api/project", {
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ revision: project.revision, ...change }),
       });
       const data = await response.json();
       if (!response.ok) {
+        if (change.action === "extract" && response.status !== 409) {
+          setIssue(data.error);
+          return;
+        }
+        if (response.status === 409 && data.project && (change.action === "resolve" || change.action === "simulateEdit")) {
+          reconcile(project, data.project);
+          return;
+        }
         if (response.status === 409) setStale(true);
         setError(data.error);
         return;
       }
       if (change.action === "reset") {
+        setTranscript("");
+        setIssue("");
+        setDraft({});
         navigate("Tasks");
         setList(false);
         clearFilters();
+      } else if (change.action === "scenario" || change.action === "extract") {
+        setDraft({});
+        setIssue("");
+        if (change.action === "extract") setTranscript("");
+        clearFilters();
+        openReview(0);
+      } else if (change.action === "simulateEdit" || change.action === "skipToConflict") {
+        setDraft(({ due, ...rest }) => rest);
+        if (change.action === "skipToConflict" || tab === "Review") openReview(1);
+        else {
+          navigate("Tasks");
+          clearFilters();
+        }
+      } else if (change.action === "resolve" && response.headers.has("X-Review-Replayed")) {
+        setNotice("This proposal was already resolved. Showing the saved decision.");
       } else if (change.action === "save" && !project.tasks.some(task => task.id === change.task.id)) {
         clearFilters();
+      }
+      if (change.action === "save" && project.proposal?.taskId === change.task.id) {
+        setDraft(refreshReview(project, data, draft).choices);
       }
       setProject(data);
       if (change.action !== "completeMeeting") {
@@ -133,14 +212,19 @@ export function Workspace() {
         setPanel(undefined);
       }
     } catch {
-      setError("Couldn’t confirm this change. Reload to check the latest board.");
+      if (change.action === "resolve") await checkReceipt(project);
+      else if (change.action === "extract") setIssue("Connection interrupted. Retry to check for a saved proposal.");
+      else setError("Couldn’t confirm this change. Reload to check the latest board.");
     } finally {
       pending.current = false;
       setBusy(false);
     }
   }
 
-  const warning = (error || stale) && <div className="warning" role="alert">
+  const warning = checking && project ? <div className="warning" role="alert">
+    {notice || "Checking for a saved receipt…"}
+    <button disabled={busy} onClick={() => checkReceipt(project)}>Check receipt</button>
+  </div> : (error || stale) && <div className="warning" role="alert">
     {error || "The board changed. Reload before editing."}
     <button onClick={load} type="button">Reload</button>
   </div>;
@@ -149,6 +233,11 @@ export function Workspace() {
   const { tasks, members, milestone } = project;
   const played = project.proposal?.versions.length ?? 0;
   const nextMeeting = meetingIds[played];
+  const receipt = project.proposal?.receipt;
+  const simulated = project.proposal?.edits?.some(edit => edit.actor === "Alex");
+  const simulate = !playground && !nextMeeting && !simulated && !receipt ? () => send({ action: "simulateEdit" }) : undefined;
+  const archived = project.history?.find(item => item.id === archiveId);
+  const locked = busy || stale || checking;
   const dates = finishDates(tasks);
   const shown = tasks.filter(task => {
     const assignee = members.find(person => person.id === task.assignee)!;
@@ -183,7 +272,7 @@ export function Workspace() {
         <FolderKanban /><span>Project details</span>
       </button>
       <div className="spacer" />
-      <button onClick={() => setPanel("reset")} aria-label="Reset demo" title="Reset demo"><RotateCcw /><span>Reset demo</span></button>
+      <button onClick={() => setPanel("reset")} aria-label={resetLabel} title={resetLabel}><RotateCcw /><span>{resetLabel}</span></button>
       <button onClick={() => setPanel("about")} aria-label="About this demo" title="About this demo"><CircleHelp /><span>About this demo</span></button>
     </aside>
     <main>
@@ -193,7 +282,7 @@ export function Workspace() {
             const Icon = tabs[name];
             return <button key={name} aria-current={tab === name ? "page" : undefined} onClick={() => navigate(name)}>
               <Icon />{name}
-              {name === "Review" && project.proposal && <span className="review-count">1</span>}
+              {name === "Review" && project.proposal && !receipt && <span className="review-count">1</span>}
             </button>;
           })}
         </nav>
@@ -202,20 +291,43 @@ export function Workspace() {
         </button>
       </header>
       <div className={playback ? "player-content" : "content"}>
-        {!panel && !active && warning}
-        {tab === "Transcripts" && <Transcripts project={project} playback={playback}
+        {!panel && !active && version === undefined && warning}
+        {tab === "Transcripts" && playground && <TranscriptHistory project={project} back={() => navigate("Tasks")}
+          review={id => { openReview(0); setArchiveId(id); }} />}
+        {tab === "Transcripts" && !playground && <Transcripts project={project} playback={playback}
           play={play} back={() => setPlayback(undefined)} review={openReview}
-          busy={busy} stale={stale} complete={meeting => send({ action: "completeMeeting", meeting })} />}
-        {tab === "Review" && <Review project={project} version={version} select={setVersion}
+          simulate={simulate} busy={busy} stale={stale || checking} complete={meeting => send({ action: "completeMeeting", meeting })} />}
+        {tab === "Review" && <Review project={archived ? { ...project, proposal: archived } : project}
+          playground={playground} backToInput={() => navigate("Tasks")} version={version}
+          select={index => archived && index === undefined ? navigate("Transcripts") : setVersion(index)}
           showSource={showSource} play={play}
+          draft={draft} choose={setDraft} simulate={simulate} locked={locked}
+          warning={warning || (notice && <div className="warning" role="alert">{notice}</div>)}
+          decide={(decision, choices) => send({ action: "resolve", proposalId: project.proposal!.id, decision, choices })}
           inspect={task => { navigate("Tasks"); clearFilters(); setActive(task); }} />}
         {tab === "Tasks" && <>
-          <div className="board-guide">
+          {playground ? <Playground project={project} text={transcript} configured={configured}
+            update={value => { setTranscript(value); setIssue(""); }} busy={busy} locked={locked} issue={issue}
+            review={() => openReview(0)} submit={() => send({ action: "extract", transcript })}
+            scenario={id => {
+              if (!project.revision && !transcript) void send({ action: "scenario", scenario: id });
+              else { setSample(id); setPanel("scenario"); }
+            }} /> : <div className="board-guide">
             <button className="milestone" onClick={() => navigate("Overview")}>
               <span>Milestones&nbsp; 1</span><Flag />{milestone.name}<time>{shortDate(milestone.target)}</time><ChevronRight />
             </button>
-            <MeetingAction next={nextMeeting} play={play} review={() => openReview(played - 1)} />
-          </div>
+            <div className="story-actions">
+              <a className="lab-link" href="/playground">Open playground</a>
+              {nextMeeting && <button className="skip" disabled={locked}
+                onClick={() => send({ action: "skipToConflict" })}>Skip to conflict</button>}
+              {simulate ? <button className="primary" disabled={locked} onClick={simulate}>Simulate teammate update</button>
+                : <MeetingAction next={nextMeeting} play={play} resolved={!!receipt} review={() => openReview(played - 1)} />}
+            </div>
+          </div>}
+          {simulated && !receipt && project.proposal?.edits?.at(-1)?.actor === "Alex" &&
+            <div className="edit-banner" role="status"><Avatar member={members.find(person => person.id === "alex")!} />
+              <span>Nov 17 · Alex moved checkout to Nov 25. {project.proposal.edits.at(-1)?.note}</span>
+            </div>}
           <div className="toolbar">
             <div className="search">
               <Search /><input ref={search} aria-label="Search tasks" placeholder="Search" value={query}
@@ -252,7 +364,7 @@ export function Workspace() {
                       {task.predecessors.length > 0 && <span title="Has dependencies"><Link2 /></span>}
                     </span>
                     <span className={status === "Done" ? "finished" : ""}>{task.title}</span>
-                    <time dateTime={dates.get(task.id)}>{shortDate(dates.get(task.id)!)}</time>
+                    <time dateTime={task.due ?? dates.get(task.id)}>{shortDate(task.due ?? dates.get(task.id)!)}</time>
                     <Avatar member={members.find(person => person.id === task.assignee)!} />
                   </button>)}
                   <button className="add" onClick={() => create(status)}><Plus />New task</button>
@@ -282,7 +394,7 @@ export function Workspace() {
         </section>}
       </div>
     </main>
-    {active && <TaskDrawer initial={active} project={project} key={active.id} busy={busy} stale={stale}
+    {active && <TaskDrawer playground={playground} initial={active} project={project} key={active.id} busy={busy} stale={stale || checking}
       error={warning} close={close} save={task => send({ action: "save", task })} />}
     {panel === "filters" && <Dialog title="Filter tasks" close={close}>
       <div className="filter-fields">
@@ -297,22 +409,29 @@ export function Workspace() {
       </div>
       <footer><button onClick={clearFilters}>Clear filters</button><button className="primary" onClick={close}>Show tasks ({shown.length})</button></footer>
     </Dialog>}
-    {panel === "reset" && <Dialog title="Reset demo?" close={close}>
-      <p>Restore the seven original tasks and clear meeting progress, pending proposals and your project edits.</p>
+    {panel === "scenario" && <Dialog title={"Load " + scenarios[sample].title + "?"} close={close}>
+      <p>This scripted sample replaces your playground board, proposals and receipts. Your guided demo stays separate.</p>
       {warning}
       <footer><button onClick={close}>Cancel</button>
-        <button className="primary" disabled={busy || stale} onClick={() => send({ action: "reset" })}>Reset demo</button>
+        <button className="primary" disabled={locked} onClick={() => send({ action: "scenario", scenario: sample })}>Load sample</button></footer>
+    </Dialog>}
+    {panel === "reset" && <Dialog title={resetLabel + "?"} close={close}>
+      <p>Restore the seven original tasks and clear meetings, proposals, receipts and your project edits.</p>
+      {warning}
+      <footer><button onClick={close}>Cancel</button>
+        <button className="primary" disabled={locked} onClick={() => send({ action: "reset" })}>{resetLabel}</button>
       </footer>
     </Dialog>}
     {panel === "project" && <Dialog title={project.name} close={close}>
       <p>{members.length} members · {tasks.length} tasks · Toronto</p>
       <p>{milestone.name} · {shortDate(milestone.target)}, 2026</p>
-      <footer><button onClick={() => setPanel("reset")}><RotateCcw />Reset demo</button>
+      <footer><button onClick={() => setPanel("reset")}><RotateCcw />{resetLabel}</button>
         <button className="primary" onClick={() => { setTab("Overview"); close(); }}>View overview</button></footer>
     </Dialog>}
     {panel === "about" && <Dialog title="Independent concept for Sumnote" close={close}>
       <p>Explore a sample project for the November 2026 Black Friday launch. Open a card to edit its details or drag it between columns to change its status.</p>
-      <p>Play the two sample meetings to compare proposed changes in Review. The board only shows saved tasks. Your progress is saved for this browser.</p>
+      <p>{playground ? "Try a scripted scenario or extract a decision from a short transcript. Your playground board is separate from the guided demo." :
+        "Play the two sample meetings to compare proposed changes in Review. The board only shows saved tasks. Your progress is saved for this browser."}</p>
       <footer><button className="primary" onClick={close}>Got it</button></footer>
     </Dialog>}
   </div>;

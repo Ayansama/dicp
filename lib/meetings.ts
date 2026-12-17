@@ -1,26 +1,32 @@
 import type { Priority, Project, Task } from "./project";
+import type { Receipt } from "./review";
 
 export const meetingIds = ["handover", "black-friday"] as const;
 export type MeetingId = (typeof meetingIds)[number];
 
-export interface Source {
+export type Source = {
   meeting: MeetingId;
   turn: number;
-}
+} | { meeting: "transcript"; quote: string };
 
 type Decision<T = string> = Source & { value: T };
 export interface Decisions {
-  assignee: Decision;
-  due: Decision;
+  assignee?: Decision;
+  due?: Decision;
   priority?: Decision<Priority>;
   addBlocker?: Decision;
 }
 
 export interface Proposal {
+  id: string;
   taskId: string;
-  status: "pending";
+  status: "pending" | "confirmed" | "rejected" | "already-applied";
+  receipt?: Receipt;
+  edits?: { actor: string; date: string; from: string; to: string; note?: string }[];
   base: Task;
-  versions: { meeting: MeetingId; changes: Decisions }[];
+  transcript?: string;
+  sample?: string;
+  versions: { meeting: MeetingId | "transcript"; changes: Decisions }[];
 }
 
 interface Meeting {
@@ -75,6 +81,7 @@ export function recordMeeting(project: Project, meeting: MeetingId): Proposal | 
     const task = project.tasks.find(item => item.id === "checkout");
     if (!task) return;
     return {
+      id: crypto.randomUUID(),
       taskId: task.id,
       status: "pending",
       base: structuredClone(task),
