@@ -1,14 +1,8 @@
 import { useState } from "react";
 import { CalendarDays, CheckCircle2, Flag, Link2, TriangleAlert } from "lucide-react";
-import { shortDate } from "@/lib/project";
-import { calendarDay, daysBetween, weekend, type Forecast, type ScheduledTask } from "@/lib/schedule";
+import { dateRange, shortDate } from "@/lib/project";
+import { calendarDay, timelineScale, weekend, type Forecast, type ScheduledTask } from "@/lib/schedule";
 import "./timeline.css";
-
-function weekday(date: string) {
-  return new Date(date + "T00:00:00Z").toLocaleDateString("en-US", {
-    timeZone: "UTC", month: "short", day: "numeric", weekday: "short",
-  });
-}
 
 function marginLabel(margin: number) {
   if (!margin) return "On target";
@@ -26,7 +20,7 @@ export function ForecastSummary({ plan, mode }: { plan: Forecast; mode: string }
       <span><Flag />{milestone} · {shortDate(target)}</span>
     </div>
     <div className="forecast-result">
-      Deploy {weekday(deployment)}
+      Deploy {shortDate(deployment, true)}
       <span className={late ? "behind" : ""}>
         {late ? <TriangleAlert /> : <CheckCircle2 />}{late && !margin ? "After target" : marginLabel(margin)}
       </span>
@@ -42,13 +36,6 @@ function rowName(task: ScheduledTask) {
   return task.title;
 }
 
-function dateRange(row: ScheduledTask) {
-  if (!row.start || row.start === row.finish) return shortDate(row.finish);
-  const end = row.start.slice(0, 7) === row.finish.slice(0, 7)
-    ? Number(row.finish.slice(-2)) : shortDate(row.finish);
-  return shortDate(row.start) + "–" + end;
-}
-
 // Use day units for both bars and connectors so the grid never moves with the selection.
 export function Timeline({ plan, expand }: { plan: Forecast; expand?: boolean }) {
   const [pinned, setPinned] = useState("deployment");
@@ -58,11 +45,7 @@ export function Timeline({ plan, expand }: { plan: Forecast; expand?: boolean })
   if (expand) rows.forEach(row => range.push(row.start ?? row.finish, row.finish));
   range.sort();
   const first = range[0];
-  const span = daysBetween(first, range.at(-1)!) + 1;
-  const step = Math.ceil(span / 42);
-  const columns = Math.ceil(span / step);
-  const days = Array.from({ length: columns }, (_, i) => calendarDay(first, i * step));
-  const position = (date: string) => Math.floor(daysBetween(first, date) / step);
+  const { columns, days, position, step } = timelineScale(first, range.at(-1)!, target);
   const pct = (cells: number) => 100 * cells / columns + "%";
   const dayClass = (date: string) => position(date) === position(target) ? "target" : step === 1 && weekend(date) ? "weekend" : "";
   const active = rows.find(row => row.id === (hover ?? pinned)) ?? rows.at(-1)!;
@@ -72,7 +55,7 @@ export function Timeline({ plan, expand }: { plan: Forecast; expand?: boolean })
     const outside = to < 0 ? "before" : from >= columns ? "after" : "";
     const left = Math.max(0, from) + (row.start ? .12 : .5);
     const right = Math.min(columns - 1, to) + (row.start ? .88 : .5);
-    return { row, left, right, outside, y: index * 36 + 18 };
+    return { row, label: dateRange(row.start, row.finish), left, right, outside, y: index * 36 + 18 };
   });
   const links = active.predecessors.map(id => rowName(rows.find(row => row.id === id)!));
   const dependents = rows.filter(row => row.predecessors.includes(active.id));
@@ -83,7 +66,7 @@ export function Timeline({ plan, expand }: { plan: Forecast; expand?: boolean })
 
   return <section className="timeline" aria-label="Dependency timeline">
     <div className="calendar-scroll">
-      <div className="calendar" style={{ minWidth }}>
+      <div className="calendar" style={{ minWidth }} data-long-dates={tracks.some(track => track.label.length > 12)}>
         <div className="axis" aria-hidden="true" style={{ gridTemplateColumns: "var(--key) repeat(" + columns + ", minmax(0, 1fr))" }}>
           <span>{shortDate(first).split(" ")[0]} {first.slice(0, 4)}</span>
           {days.map(date => <span key={date} className={dayClass(date)}>
@@ -106,15 +89,15 @@ export function Timeline({ plan, expand }: { plan: Forecast; expand?: boolean })
               }))}
             </svg>
           </div>
-          {tracks.map(({ row, left, right, outside }) => {
+          {tracks.map(({ row, label, left, right, outside }) => {
             const selected = active.id === row.id;
             return <button key={row.id} type="button" className="track" data-task={row.id}
               aria-pressed={pinned === row.id} data-active={selected}
               onClick={() => setPinned(row.id)} onFocus={() => { setHover(undefined); setPinned(row.id); }}
               onMouseEnter={() => setHover(row.id)} onMouseLeave={() => setHover(undefined)}>
-              <span className="track-label"><strong>{rowName(row)}</strong><time>{dateRange(row)}</time></span>
+              <span className="track-label"><strong>{rowName(row)}</strong><time>{label}</time></span>
               <span className="interval" aria-hidden="true">
-                {outside ? <span className={"off-axis " + outside}>{outside === "before" ? "←" : "→"} {dateRange(row)}</span> :
+                {outside ? <span className={"off-axis " + outside}>{outside === "before" ? "←" : "→"} {label}</span> :
                   <span className={row.start ? "bar" : "point"} style={{ left: pct(left), width: row.start ? pct(right - left) : undefined }}>
                     {row.duration && <b>{row.duration}d</b>}
                   </span>}
@@ -125,8 +108,8 @@ export function Timeline({ plan, expand }: { plan: Forecast; expand?: boolean })
       </div>
     </div>
     <div className="track-info" aria-live="polite">
-      <Link2 /><span><strong>{active.title}</strong> · {active.start && active.start !== active.finish && weekday(active.start) + " – "}
-        {weekday(active.finish)}<br />{info}{active.id === "stripe" && !dependents.length && !links.length && " · Not linked to checkout"}</span>
+      <Link2 /><span><strong>{active.title}</strong> · {active.start && active.start !== active.finish && shortDate(active.start, true) + " – "}
+        {shortDate(active.finish, true)}<br />{info}{active.id === "stripe" && !dependents.length && !links.length && " · Not linked to checkout"}</span>
     </div>
   </section>;
 }

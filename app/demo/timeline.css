@@ -63,6 +63,7 @@
 .forecast p { font-size: 12px; margin-top: 8px; padding: 6px 8px; border-radius: 6px; }
 .calendar-scroll { overflow-x: auto; scrollbar-width: thin; }
 .calendar { --key: 122px; min-width: 370px; border-block: 1px solid var(--line); }
+.calendar[data-long-dates=true] { --key: 152px; }
 .axis, .plot { display: grid; grid-template-columns: repeat(11, minmax(0,1fr)); }
 .axis { grid-template-columns: var(--key) repeat(11, minmax(0,1fr)); background: #fafafa; }
 .axis span {

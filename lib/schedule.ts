@@ -24,6 +24,19 @@ export const calendarDay = (from: string, offset: number) =>
   new Date(midnight(from) + offset * day).toISOString().slice(0, 10);
 export const weekend = (date: string) => [0, 6].includes(new Date(midnight(date)).getUTCDay());
 
+// Each column ends on its label. Anchor the grid to the launch marker so
+// dates after the deadline never share the highlighted column with it.
+export function timelineScale(first: string, last: string, target: string) {
+  const step = Math.ceil((daysBetween(first, last) + 1) / 42);
+  const bucket = (date: string) => Math.ceil(daysBetween(target, date) / step);
+  const start = bucket(first);
+  const position = (date: string) => bucket(date) - start;
+  const columns = position(last) + 1;
+  const days = Array.from({ length: columns }, (_, i) =>
+    i === columns - 1 ? last : calendarDay(target, (start + i) * step));
+  return { columns, days, position, step };
+}
+
 function after(date: string, duration: number) {
   while (duration > 0) {
     date = calendarDay(date, 1);

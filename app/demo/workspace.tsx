@@ -379,7 +379,9 @@ export function Workspace({ playground = false, configured = false, directReview
                   onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setTarget(undefined); }}
                   onDrop={event => { event.preventDefault(); move(event.dataTransfer.getData("text/plain"), status); }}>
                   <h2><StateIcon status={status} />{status}<span>{group.length}</span></h2>
-                  {group.map(task => <button key={task.id} className={"card" + (active?.id === task.id ? " chosen" : "")}
+                  {/* View saved task mounts the board and drawer together. Give the drawer a return target. */}
+                  {group.map(task => <button key={task.id} autoFocus={active?.id === task.id}
+                    className={"card" + (active?.id === task.id ? " chosen" : "")}
                     draggable={!busy} onDragStart={event => event.dataTransfer.setData("text/plain", task.id)}
                     onDragEnd={() => setTarget(undefined)} onClick={() => setActive(task)}>
                     <span className="markers">

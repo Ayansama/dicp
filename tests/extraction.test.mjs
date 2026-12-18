@@ -10,6 +10,7 @@ registerHooks({ resolve(specifier, context, next) {
 }});
 const { extract, stage, loadScenario } = await import("../lib/extraction.ts");
 const { compare, preview, refreshReview, resolve } = await import("../lib/review.ts");
+const { shortDate, dateRange } = await import("../lib/project.ts");
 const valid = {
   taskId: "checkout", status: "decision", unresolved: [],
   patches: [{ field: "assignee", value: "daniel", quote: example }, { field: "due", value: "2026-11-26", quote: example }],
@@ -32,6 +33,24 @@ test("a validated response stages a proposal and never updates a task", async t=
   assert.deepEqual(board.tasks,seed().tasks);
   assert.equal(proposal.versions[0].changes.assignee.value,"daniel");
   assert.equal(proposal.status,"pending");
+});
+
+test("an explicit year distinguishes otherwise identical review choices and forecasts", async t => {
+  const board = seed();
+  const quote = "Move checkout to November 23, 2027.";
+  mock(t, { ...valid, patches: [{ field: "due", value: "2027-11-23", quote }] });
+  stage(board, await extract(board, quote));
+  const checkout = board.tasks.find(task => task.id === "checkout");
+  checkout.due = "2026-11-23";
+  const rows = compare(board.proposal, checkout);
+  assert.equal(rows[0].state, "conflict");
+  assert.equal(shortDate(rows[0].current), "Nov 23");
+  assert.equal(shortDate(rows[0].proposed), "Nov 23, 2027");
+  const plan = preview(board, checkout, rows, { due: "proposal" }).plan;
+  assert.equal(shortDate(plan.deployment, true), "Fri, Nov 26, 2027");
+  assert.equal(dateRange("2027-11-24", "2027-11-25"), "Nov 24–25, 2027");
+  assert.equal(dateRange("2026-11-27", "2026-12-01"), "Nov 27–Dec 1");
+  assert.equal(dateRange("2026-12-31", "2027-01-01"), "Dec 31–Jan 1, 2027");
 });
 test("reject missing or ambiguous references, dates, IDs, quotes, unknown and duplicate fields", async t=>{
   for(const bad of [

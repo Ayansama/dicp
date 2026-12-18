@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { CheckCircle2, Circle, CircleDashed, SignalHigh, SignalLow, SignalMedium, X } from "lucide-react";
 import type { Member, Priority, Status } from "@/lib/project";
 
@@ -30,7 +30,8 @@ export function Dialog({ title, close, children, drawer = false, heading, compan
   drawer?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  // Close before React removes the element so the browser can restore the opener.
+  useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
     if (dialog.querySelector<HTMLInputElement>(".task-title")?.value) {

@@ -50,12 +50,29 @@ export type Change =
   | { action: "resolve"; proposalId: string; decision: "confirm" | "reject"; choices: Choices }
   | { action: "reset" };
 
-export function shortDate(date: string) {
+// Labels without a year always refer to the fictional 2026 launch calendar.
+function monthDay(date: string, weekday = false) {
   return new Date(date + "T00:00:00Z").toLocaleDateString("en-US", {
     timeZone: "UTC",
+    weekday: weekday ? "short" : undefined,
     month: "short",
     day: "numeric",
   });
+}
+
+function yearSuffix(date: string) {
+  return date.startsWith("2026-") ? "" : ", " + date.slice(0, 4);
+}
+
+export function shortDate(date: string, weekday = false) {
+  return monthDay(date, weekday) + yearSuffix(date);
+}
+
+export function dateRange(start: string | null, finish: string) {
+  if (!start || start === finish) return shortDate(finish);
+  if (start.slice(0, 4) !== finish.slice(0, 4)) return shortDate(start) + "–" + shortDate(finish);
+  const to = start.slice(0, 7) === finish.slice(0, 7) ? Number(finish.slice(-2)) : monthDay(finish);
+  return monthDay(start) + "–" + to + yearSuffix(finish);
 }
 
 export function finishDates(tasks: Task[]) {

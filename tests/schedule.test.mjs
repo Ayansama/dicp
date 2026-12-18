@@ -2,7 +2,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { seed } from "../lib/seed.ts";
-import { forecast, schedule, workingMargin } from "../lib/schedule.ts";
+import { forecast, schedule, timelineScale, workingMargin } from "../lib/schedule.ts";
+
+test("a compressed preview marks the actual deadline and keeps later dates past the marker", () => {
+  const target = "2026-11-27";
+  for (const [first, last] of [
+    ["2026-11-20", "2026-11-30"],
+    ["2026-11-20", "2027-11-26"],
+    ["2025-01-01", "2027-02-01"],
+  ]) {
+    const { days, position } = timelineScale(first, last, target);
+    assert.equal(days[position(target)], target);
+    assert.equal(position("2026-11-28"), position(target) + 1);
+    assert.equal(days.at(-1), last);
+    assert.equal(position(first), 0);
+    days.forEach((day, index) => assert.equal(position(day), index));
+  }
+});
 
 test("the parallel branches join at the later QA finish, independent of task order", () => {
   const board = seed();
