@@ -1,6 +1,7 @@
 // With the app running locally, use node --test tests/review.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
+import { newCookie } from "./visitors.mjs";
 
 const url = "http://127.0.0.1:3131/api/project";
 const checkout = project => project.tasks.find(task => task.id === "checkout");
@@ -11,7 +12,7 @@ async function visitor(direct = false) {
   const response = await fetch(url, direct ? {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(openReview),
   } : {});
-  const cookie = response.headers.get("set-cookie").split(";")[0];
+  const cookie = newCookie(response);
   const initial = await response.json();
   const read = async () => (await fetch(url, { headers: { cookie } })).json();
   async function send(data, expected = 200) {

@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { newCookie } from "./visitors.mjs";
 
 const base = "http://127.0.0.1:3131/api/project";
 const endpoint = base + "?mode=playground";
 async function session(url = endpoint) {
   const start = await fetch(url);
-  const cookie = start.headers.get("set-cookie").split(";")[0];
+  const cookie = newCookie(start);
   const read = async () => (await fetch(url, { headers: { cookie } })).json();
   const send = async (data, status = 200) => {
     const response = await fetch(url, { method: "POST",
@@ -21,6 +22,7 @@ test("mode cookies are isolated even if a client copies a token into the other c
   const guided = await session(base);
   await guided.send({ action: "skipToConflict", revision: 0 });
   const spoof = await fetch(endpoint, { headers: { cookie: guided.cookie.replace("halden-visitor", "halden-playground") } });
+  newCookie(spoof);
   assert.deepEqual(await spoof.json(), guided.initial);
   await guided.send({ action: "scenario", scenario: "owner", revision: 1 }, 400);
   const playground = await session();

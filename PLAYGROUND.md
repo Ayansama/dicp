@@ -9,10 +9,10 @@ Run `npm ci`, then `npm run dev -- --port 3131`. For a production preview use `n
 ## Gemini setup
 
 1. Create a key in [Google AI Studio](https://aistudio.google.com/apikey). Keep it private. If `.env.local` already exists, edit it in place. Otherwise copy `.env.example` to `.env.local` at the project root.
-2. Set `GEMINI_API_KEY` in that local file and restart the server. Never add a public prefix or commit the key. For hosting, use a server secret and add request limits and access controls before exposing the endpoint.
+2. Set `GEMINI_API_KEY` in that local file and restart the server. Never add a public prefix or commit the key. For hosting, use a server secret. Public custom submissions consume the configured Google project's quota.
 3. Click **Use example**, then **Extract changes**. Expect Daniel and November 26 on Checkout Page. Check the evidence and forecast before confirming. A failed request keeps the text available for retry. The **Checkout handoff** sample uses a separate scripted input.
 
-The API uses [Gemini 3.1 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite) with [structured output](https://ai.google.dev/gemini-api/docs/structured-output) through [generateContent](https://ai.google.dev/api/generate-content). Only custom submissions contact Google. Use synthetic, non-sensitive text. The server sends the submitted text, member names and IDs, task IDs, titles, owners, priorities, dates and prerequisite IDs. It stores successful transcripts, proposals and receipts in the local SQLite database under `.data`. Reset the playground to clear its stored project.
+The API uses [Gemini 3.1 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite) with [structured output](https://ai.google.dev/gemini-api/docs/structured-output) through [generateContent](https://ai.google.dev/api/generate-content). Only custom submissions contact Google. Use synthetic, non-sensitive text. The server sends the submitted text, member names and IDs, task IDs, titles, owners, priorities, dates and prerequisite IDs. It stores successful transcripts, proposals and receipts in the [configured database](README.md#storage). Reset the playground to clear its stored project.
 
 ## Supported inputs
 
@@ -20,4 +20,4 @@ Submit one clear decision about one task, up to 4,000 characters. Use exact task
 
 ## Checks
 
-With the preview on port 3131, run `npm run typecheck` and `npm test`. Tests use temporary browser identities and simulated Gemini responses. They never use the real key. Use the example above to check a live request separately.
+With the preview on port 3131, follow the [verification steps](README.md#verify) for your database. Use the example above to check a live Gemini request separately.

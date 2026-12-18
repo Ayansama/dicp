@@ -47,21 +47,24 @@ function error(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
 
-function openProject(request: NextRequest, direct = false) {
+async function openProject(request: NextRequest, direct = false) {
   const { cookie, prefix, visitor } = session(request);
-  const existing = findProject(visitor);
+  const existing = await findProject(visitor);
   let project = existing ?? seed();
   if (direct && !hasProgress(project)) {
     const issue = advanceToConflict(project);
     if (issue) return error(issue);
     project.revision++;
     // Never overwrite a save that raced with the shared link.
-    if (visitor && existing && !replaceProject(visitor, project)) {
-      project = findProject(visitor)!;
+    if (visitor && existing && !(await replaceProject(visitor, project))) {
+      const latest = await findProject(visitor);
+      if (!latest) return error("The project is no longer available. Reload to continue.", 409);
+      project = latest;
     }
   }
   const token = crypto.randomUUID();
-  const response = NextResponse.json(existing ? project : createProject(prefix + token, project), {
+  if (!existing) await createProject(prefix + token, project);
+  const response = NextResponse.json(project, {
     headers: { "Cache-Control": "private, no-store" },
   });
   if (!existing) {
@@ -100,11 +103,11 @@ export async function POST(request: NextRequest) {
   }
   if ((playground && ["completeMeeting", "skipToConflict", "simulateEdit"].includes(command.action)) ||
     (!playground && ["scenario", "extract"].includes(command.action))) return error("Invalid workspace action.");
-  const project = findProject(visitor);
+  const project = await findProject(visitor);
   const replay = (saved: NonNullable<typeof project>) =>
     NextResponse.json(saved, { headers: { "X-Review-Replayed": "true" } });
-  const conflict = () => {
-    const latest = findProject(visitor);
+  const conflict = async () => {
+    const latest = await findProject(visitor);
     if (command.action === "resolve" && latest?.proposal?.id === command.proposalId && latest.proposal.receipt) {
       return replay(latest);
     }
@@ -189,6 +192,6 @@ export async function POST(request: NextRequest) {
     else next.tasks.push({ ...task, predecessors });
     next.revision++;
   }
-  if (!replaceProject(visitor, next)) return conflict();
+  if (!(await replaceProject(visitor, next))) return conflict();
   return NextResponse.json(next);
 }

@@ -14,6 +14,20 @@ npm run start -- --port 3131
 
 For local development use `npm run dev -- --port 3131` instead of building and starting the production server. Stop the running server before rebuilding in the same folder.
 
+## Storage
+
+The app selects storage from server environment variables when it opens a project. Restart after editing `.env.local`. Keep credentials out of Git and client code.
+
+| Configuration | Storage |
+| --- | --- |
+| Both Turso values set | Turso Cloud, including during local development |
+| Both blank outside Vercel | Local SQLite in `.data/demo.sqlite` |
+| Only one value set, or missing credentials on Vercel | Database access fails to prevent saving to the wrong store |
+
+Use an empty Turso Cloud libSQL database and a database token with read and write access. The app creates the `projects` table on first use. Each visitor gets a seeded board, with separate records for guided and playground sessions. Switching backends leaves existing data in place. There is no upload of local visitor history or automatic synchronization.
+
+Every update checks the saved revision in the same SQL statement that writes the board and receipt. This protects against conflicting approvals across server instances.
+
 | Page | Behavior |
 | --- | --- |
 | [Entrance](http://localhost:3131/) | Start, resume, or reopen the saved decision for this browser. |
@@ -36,20 +50,24 @@ Use the same hostname throughout a demo. Cookies are scoped to the host, so swit
 
 ## Verify
 
-With the production preview listening at 127.0.0.1 on port 3131, run these commands in another terminal.
+With the production preview listening at 127.0.0.1 on port 3131, run the type check and choose the tests for the active database.
 
 ```sh
 npm run typecheck
-npm test
 ```
 
-Tests exercise the live local project API with disposable visitor identities and mock Gemini responses. They create SQLite test rows. Use a local development database. To reproduce stale approval, choose November 23 in review, then open the board in a second tab on the same host. Set Mobile QA to three working days and save. Confirm in the first tab. Review should pause and show November 27 on target. Confirm again only if you accept the new forecast.
+- `npm test` runs the full suite, including schedule and mocked extraction tests. Its API tests leave synthetic visitor rows in the server's active database. Use a local development database.
+- `npm run test:turso` runs the API workflows and a competing-write test. Start the preview with the same Turso credentials as the test runner, which reads `.env.local`. The suite checks the saved snapshot through an independent Turso connection and removes the rows for its own newly issued visitor IDs. Neither suite calls Gemini.
 
-## Deployment checklist
+To reproduce stale approval, choose November 23 in review, then open the board in a second tab on the same host. Set Mobile QA to three working days and save. Confirm in the first tab. Review should pause and show November 27 on target. Confirm again only if you accept the new forecast.
 
-- Use one long-running Node.js 24 instance. Install with `npm ci` including development dependencies for the build. Run `npm run build` in a clean checkout on the target platform.
-- Keep a writable persistent disk mounted at `<project root>/.data` across redeploys. SQLite stores each visitor’s snapshot in `demo.sqlite` with WAL journaling. Keep the database and sidecar files together. Back up using SQLite’s backup tooling. The repository excludes local data, private environment files and design references.
-- Start with `npm run start` for a reverse proxy on the same machine. Inside a private container network use `npm run start:host` to listen on all interfaces. Set the host's `PORT` variable as needed. Expose only the HTTPS proxy, forward the original host and protocol, and bypass shared caches for the entrance and project API. Use `GET /` without cookies for a smoke check.
-- Leave Gemini unset for a scripted showcase. To enable custom text, inject `GEMINI_API_KEY` as a runtime server secret. Apply access controls, request size and rate limits at the proxy, especially for extraction. Keep API bodies, cookies and keys out of logs. Use synthetic data.
-- The two visitor cookies last 30 days. Expired cookies leave stored rows behind. Plan retention and cleanup before a public release. For multiple instances or ephemeral hosting, move persistence and revision checks to a shared transactional database first.
-- After each deployment check the entrance and review URL in a fresh profile, then refresh a completed receipt. Verify persistence across a restart, playground isolation, and both forecast choices before sharing.
+## Vercel deployment
+
+1. Import the repository as a Next.js project. Use Node.js 24.x and the existing build script. Select a function region near the Turso primary.
+2. Add `TURSO_DATABASE_URL` (the `libsql://` connection URL), `TURSO_AUTH_TOKEN` and `GEMINI_API_KEY` as server environment variables in Vercel. Set them for Production and any Preview deployments you use. A separate preview database keeps testing isolated. Never use a `NEXT_PUBLIC_` prefix for credentials.
+3. Deploy after adding or changing variables. Verify `/demo/review` in a private window, confirm a choice, refresh the receipt, and check that `/playground` opens its own board. Recheck the saved receipt on the same hostname after a redeployment.
+4. Share the production domain with `/demo/review` appended. A new visitor receives their own conflict. A returning visitor keeps their progress.
+
+Gemini has no application-level quota. Public custom submissions use the configured Google project's quota and can incur charges if billing is enabled. The guided story and scripted samples work with the key omitted. The visitor cookies last 30 days. Expired cookies leave stored rows behind.
+
+For self-hosting with local SQLite, keep a single Node.js instance and a persistent writable `.data` directory. Keep SQLite's WAL sidecar files with the database.

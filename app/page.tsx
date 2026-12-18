@@ -9,7 +9,8 @@ export const metadata = {
 };
 
 export default async function Home() {
-  const saved = findProject(visitorId((await cookies()).get(guidedCookie)?.value));
+  const visitor = visitorId((await cookies()).get(guidedCookie)?.value);
+  const saved = await findProject(visitor);
   const resume = saved && hasProgress(saved);
   const resolved = saved?.proposal?.receipt;
   const review = resolved || saved?.proposal?.edits?.some(edit => edit.actor === "Alex");
